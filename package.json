@@ -1,0 +1,16 @@
+{
+  "name": "gh-broadcast",
+  "version": "1.0.0",
+  "description": "Minimal HTTP API to broadcast TTS messages to a local Google Home speaker",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "castv2-client": "^1.2.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "google-tts-api": "^2.0.2"
+  }
+}
