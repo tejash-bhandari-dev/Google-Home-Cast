@@ -68,6 +68,24 @@ If everything's wired up correctly, your speaker should chime in with the announ
 { "success": true, "message": "Broadcast started." }
 ```
 
+> **On Windows?** PowerShell aliases `curl` to `Invoke-WebRequest`, which doesn't accept `-H`/`-d` the way real curl does — you'll get errors like `Cannot bind parameter 'Headers'`. Use `Invoke-RestMethod` instead, which is built for JSON APIs like this one:
+>
+> ```powershell
+> Invoke-RestMethod -Uri http://localhost:3000/api/broadcast -Method Post -ContentType "application/json" -Body '{"message": "Dinner is ready!"}'
+> ```
+>
+> If you use `Invoke-WebRequest` instead, older PowerShell versions may show a **"Security Warning: Script Execution Risk"** prompt asking to confirm before parsing the response. This is harmless (our API just returns JSON, nothing to execute) — add `-UseBasicParsing` to skip it:
+>
+> ```powershell
+> Invoke-WebRequest -Uri http://localhost:3000/api/broadcast -Method Post -ContentType "application/json" -Body '{"message": "Dinner is ready!"}' -UseBasicParsing
+> ```
+>
+> Prefer real curl syntax? Call the actual binary directly with `curl.exe` (note the escaped quotes):
+>
+> ```powershell
+> curl.exe -X POST http://localhost:3000/api/broadcast -H "Content-Type: application/json" -d '{\"message\": \"Dinner is ready!\"}'
+> ```
+
 ## Finding your Google Home's IP address
 
 This is the part most people get stuck on, so here are three ways to find it — pick whichever is easiest for you.
@@ -104,6 +122,22 @@ nmap -p 8009 --open 192.168.1.0/24
 
 Adjust `192.168.1.0/24` to match your actual subnet (it'll usually match your computer's own IP range, just with the last number zeroed out). Any device that responds is almost certainly a Chromecast-protocol device — cross-reference with your router's device list if you have more than one.
 
+## Resuming music after the announcement
+
+If your Google Home is already playing something when a broadcast comes in, the server now tries to pick up where that left off once the announcement finishes, instead of leaving the speaker silent.
+
+Here's what happens behind the scenes on every broadcast:
+
+1. **Before** casting the TTS, it quietly checks what's currently playing on the device (content URL, position, and whether it was actively playing).
+2. It casts the announcement as usual.
+3. **After** the announcement finishes — detected either from the device's own "finished" signal, or a timer estimated from the message length as a fallback — it reloads whatever was captured in step 1, at roughly the same position.
+
+This all happens in the background after the HTTP response is sent, so your `/api/broadcast` call still returns as soon as the announcement itself starts. Every step involved — capturing what was playing, casting the announcement, and resuming afterward — has its own timeout, so an unresponsive device can't hang the request indefinitely; it just gives up on that step and moves on.
+
+**One request at a time.** Because the resume step keeps working in the background for a few seconds after the announcement starts, the server only allows one broadcast cycle at a time. If you fire a second request before the first one has fully wrapped up (announcement + resume attempt), you'll get back a `409 Conflict` rather than the request hanging — just wait a few seconds and retry.
+
+**The honest caveat:** this works reliably for generic cast media — internet radio streams, direct MP3/audio URLs, anything cast through the standard `DefaultMediaReceiver` app. For **Spotify, YouTube Music, and other subscription streaming apps**, the picture is murkier. Those apps often rely on their own authenticated session data behind the scenes that can't be fully reconstructed from the outside. The server will still *try* to resume them, but if it can't, it fails silently rather than breaking your announcement — you may just need to hit play again on your phone in that case.
+
 ## API reference
 
 ### `POST /api/broadcast`
@@ -124,6 +158,7 @@ Adjust `192.168.1.0/24` to match your actual subnet (it'll usually match your co
 |--------|---------|
 | `200`  | Cast started successfully |
 | `400`  | Missing/invalid/too-long message |
+| `409`  | Another broadcast is still finishing up on the device — retry in a few seconds |
 | `502`  | Couldn't reach or cast to the Google Home (bad IP, offline device, network issue) |
 
 ## A few things worth knowing
